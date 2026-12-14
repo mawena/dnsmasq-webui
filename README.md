@@ -1,84 +1,155 @@
-# dnsmasq-web
+# dnsmasq-webui
 
-Interface web (PHP natif, zéro dépendance) pour administrer **dnsmasq** :
-DNS locaux, alias CNAME, réservations DHCP, baux actifs, filtrage DNS,
-paramètres généraux + service.
+Paquet Debian/Ubuntu qui transforme une machine en **serveur DNS/DHCP de réseau
+local** avec une **interface web d'administration**.
 
-**Architecture :** MySQL est la source de vérité. L'app fait le CRUD en base,
-régénère les fichiers `/etc/dnsmasq.d/webui/*.conf`, puis appelle un wrapper
-root ultra-ciblé (`sudo dnsweb-apply`) qui valide et redémarre dnsmasq.
+```bash
+sudo apt install dnsmasq-webui
+```
+
+`apt` installe et configure la pile complète : dnsmasq devient le résolveur du
+réseau (avec repli sur les DNS publics), le port 53 est libéré de
+systemd-resolved, et l'interface web est prête.
+
+## Fonctionnalités
+
+- Enregistrements **DNS locaux** (nom → IP) et **alias CNAME**
+- **Réservations DHCP** (IP fixe par MAC) + vue des **baux actifs**
+- **Filtrage DNS** (blocage de domaines, style Pi-hole)
+- **Paramètres** : DNS upstream, domaine local, cache, plage DHCP
+- Authentification, CSRF, validation stricte, journal d'audit
+
+## Architecture
+
+MySQL est la **source de vérité**. L'app fait le CRUD en base, régénère les
+fichiers `/etc/dnsmasq.d/webui/*.conf`, puis appelle un wrapper root
+ultra-ciblé (`sudo dnsmasq-webui-apply`) qui valide et redémarre dnsmasq.
 `www-data` n'a jamais les droits root.
 
-## Arborescence
+| Élément | Emplacement |
+|---------|-------------|
+| Code PHP | `/usr/share/dnsmasq-webui/` (docroot = `public/`) |
+| Exposition web | `/var/www/dnsmasq-webui` → `…/public` (symlink) |
+| CLI | `/usr/bin/dnsmasq-webui` |
+| Config runtime | `/etc/dnsmasq-webui/config.php` |
+| `.conf` générés | `/etc/dnsmasq.d/webui/` |
+| Wrapper root | `/usr/sbin/dnsmasq-webui-apply` |
+
+## Mise en ligne du site
+
+`deploy/dnsmasq-webui.nginx` est la configuration nginx de référence de dnsmasq-webui.mawena.cloud :
+racine web `site/` (page + pages légales + 404), HSTS, CSP, fichiers cachés en 404, aucun PHP servi,
+gzip, cache des statiques. Le site n'a aucune donnée à sauvegarder (pas de base, pas de formulaire).
+
+## Structure du dépôt
 
 ```
-installer.sh              → prépare le serveur (groupe, sudoers, DB, nginx…)
-app/
-  public/                 → racine servie par nginx (index.php + assets)
-  src/                    → logique (bootstrap, générateur, validation, pages)
-  views/                  → gabarits HTML
-  bin/create-admin.php    → crée le 1er compte admin (CLI)
+build.sh              → génère le .deb (debuild) + scp vers le dépôt partagé
+site/                 → site de présentation (page, pages légales, racine web de dnsmasq-webui.mawena.cloud)
+packaging/
+├── bin/dnsmasq-webui → CLI (install hooks + administration)
+├── app/              → application PHP
+└── debian/           → control, rules, changelog, postinst/prerm/postrm…
+docs/                 → conception
 ```
 
-## Déploiement sur le serveur (192.168.0.102)
+## Installation (utilisateur final)
 
-### 1. Préparer le serveur
+Le paquet est publié sur le **dépôt apt partagé mawena**
+(`https://mawena.cloud/repo`, suite `stable`, composant `main`), signé GPG et
+commun à `lnmp`, `dnsmasq-webui` et aux futurs paquets. Trois étapes :
 
 ```bash
-sudo bash installer.sh
+# 1) Ajouter la clé GPG du dépôt
+sudo curl -fsSL https://mawena.cloud/repo/public.key -o /etc/apt/keyrings/mawena-repository.asc
+
+# 2) Ajouter le dépôt
+echo "deb [signed-by=/etc/apt/keyrings/mawena-repository.asc] https://mawena.cloud/repo stable main" | sudo tee /etc/apt/sources.list.d/mawena.list
+
+# 3) Installer
+sudo apt update && sudo apt install dnsmasq-webui
 ```
 
-Note le **mot de passe MySQL** affiché à la fin (il est aussi écrit dans
-`/etc/dnsmasq-web/config.php`).
+Les étapes 1 et 2 (clé + source) ne se font qu'une fois : ensuite
+`sudo apt install lnmp` (ou tout autre paquet mawena) suffit. Si
+`/etc/apt/keyrings` n'existe pas : `sudo install -m 0755 -d /etc/apt/keyrings`
+avant l'étape 1.
 
-### 2. Déployer le code
-
-Copie le contenu de `app/` vers la racine créée par l'installateur :
+Puis créer le compte admin :
 
 ```bash
-sudo rsync -a app/ /var/www/dnsmasq-web/
-sudo chown -R www-data:www-data /var/www/dnsmasq-web
+sudo dnsmasq-webui create-admin admin
 ```
 
-Le vhost nginx pointe déjà vers `/var/www/dnsmasq-web/public`.
+Interface : `http://dnsmasq.mawena.local/` (ou via lnmp s'il est présent).
 
-### 3. Créer le compte administrateur
+### Exposition web
+
+Le paquet crée un symlink **`/var/www/dnsmasq-webui`** → `/usr/share/dnsmasq-webui/public`
+(le code reste en FHS sous `/usr/share` ; `/var/www/dnsmasq-webui` est le chemin
+d'exposition à pointer par le vhost).
+
+- Si **lnmp** est installé, le paquet **ne crée pas** de vhost — tu exposes
+  l'interface via lnmp avec `root /var/www/dnsmasq-webui`.
+- Sinon, le paquet configure nginx sur `dnsmasq.mawena.local` (root =
+  `/var/www/dnsmasq-webui`).
+
+## Commandes `dnsmasq-webui`
+
+| Commande | Rôle |
+|----------|------|
+| `create-admin <user> [role]` | Crée / met à jour un compte |
+| `apply` | Régénère les `.conf` depuis MySQL + recharge |
+| `status` | Diagnostic de santé complet |
+| `backup [dir]` / `restore <f>` | Sauvegarde / restauration |
+| `reconfigure` | Rejoue la configuration système (idempotent) |
+
+## Dépôt apt partagé
+
+Le paquet est distribué via le **dépôt partagé mawena** (signé, suite `stable`,
+composant `main`), hébergé sur le VPS à `/var/www/html/Mawena/mawena/repo/` et
+exposé sur `https://mawena.cloud/repo`. Le dossier `ubuntu/` contient TOUS les
+`.deb` (lnmp, dnsmasq-webui, …) : un seul dépôt sert donc `apt install lnmp`,
+`apt install dnsmasq-webui`, etc.
+
+L'infrastructure du dépôt — indexation, **signature GPG**, publication de la clé
+(`public.key`), vhost nginx sur `mawena.cloud` — est **partagée et gérée
+directement sur le VPS** (côté lnmp). Ce projet n'en fait pas partie : il ne fait
+que produire son `.deb` et le déposer dans le pool commun.
+
+### Publier une nouvelle version
+
+Une seule commande en local : `build.sh` compile, archive, envoie le `.deb` sur
+le VPS **et** l'intègre au dépôt reprepro à distance (aucune connexion manuelle
+au serveur).
 
 ```bash
-cd /var/www/dnsmasq-web
-sudo -u www-data php bin/create-admin.php admin
+./build.sh 1.1-1 "Correctifs"
 ```
 
-### 4. Accéder à l'interface
+En coulisses : `debuild` → `scp` du `.deb` dans `…/mawena/repo/ubuntu/` → `ssh`
+qui lance `…/mawena/repo/update_repo.sh <deb>` (reprepro `includedeb stable`).
+Le paquet est alors dispo côté client via `apt update && apt install dnsmasq-webui`.
 
-Ouvre `http://192.168.0.102/` et connecte-toi.
+> Seul `build.sh` est spécifique à dnsmasq-webui ; l'infra du dépôt (reprepro,
+> clé GPG, vhost) est gérée côté serveur. La doc d'installation (3 étapes) est
+> dans [site/index.html](site/index.html).
+
+## Cycle de vie du paquet
+
+- `apt install` → configure tout (groupe `webdev`, dnsmasq, port 53, DB, web).
+- `apt remove` → défait les changements système, **conserve** base + config.
+- `apt purge` → efface aussi la base MySQL et `/etc/dnsmasq-webui`.
+- Le groupe partagé `webdev` (venu de lnmp) n'est jamais supprimé.
 
 ## Sécurité
 
-- `www-data` écrit uniquement dans `/etc/dnsmasq.d/webui/` (groupe `dnsweb`).
-- La seule commande root autorisée est `/usr/local/sbin/dnsweb-apply`
-  (sans argument), via `sudoers.d/dnsweb`.
-- Toutes les entrées sont strictement validées avant d'être écrites en conf.
-- CSRF sur toutes les actions, sessions durcies, mots de passe `password_hash`.
+- `www-data` écrit uniquement dans `/etc/dnsmasq.d/webui/` (groupe `webdev`).
+- Seule commande root autorisée : `/usr/sbin/dnsmasq-webui-apply` (sans
+  argument), via `sudoers.d/dnsmasq-webui`.
+- Dérogation systemd `ReadWritePaths` pour contourner `ProtectSystem=full`.
+- Entrées strictement validées (anti-injection), CSRF, `password_hash`.
 
-## Configuration
+## Licence
 
-`/etc/dnsmasq-web/config.php` (généré par l'installateur) :
-
-```php
-return [
-    'db'          => ['host' => '127.0.0.1', 'name' => 'dnsmasq_web', 'user' => 'dnsweb', 'pass' => '...'],
-    'webui_dir'   => '/etc/dnsmasq.d/webui',
-    'leases_file' => '/var/lib/misc/dnsmasq.leases',
-    'apply_cmd'   => 'sudo /usr/local/sbin/dnsweb-apply',
-];
-```
-
-## Dépannage
-
-- **« Dossier non inscriptible »** : `www-data` n'est pas encore dans le groupe
-  `dnsweb`. Relance `sudo systemctl restart php*-fpm`.
-- **« Échec de l'application »** : la sortie de `dnsmasq --test` s'affiche dans
-  le message d'erreur — corrige la donnée fautive.
-- **Baux vides** : vérifie que `/var/lib/misc/dnsmasq.leases` est lisible par le
-  groupe `dnsweb`.
+Licence MIT, © 2026 Charles Gamligo : voir [LICENSE](LICENSE).
