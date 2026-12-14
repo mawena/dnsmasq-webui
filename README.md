@@ -35,6 +35,12 @@ ultra-ciblé (`sudo dnsmasq-webui-apply`) qui valide et redémarre dnsmasq.
 | `.conf` générés | `/etc/dnsmasq.d/webui/` |
 | Wrapper root | `/usr/sbin/dnsmasq-webui-apply` |
 
+## Mise en ligne du site
+
+`deploy/dnsmasq-webui.nginx` est la configuration nginx de référence de dnsmasq-webui.mawena.cloud :
+racine web `site/` (page + pages légales + 404), HSTS, CSP, fichiers cachés en 404, aucun PHP servi,
+gzip, cache des statiques. Le site n'a aucune donnée à sauvegarder (pas de base, pas de formulaire).
+
 ## Structure du dépôt
 
 ```
