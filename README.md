@@ -39,7 +39,7 @@ ultra-ciblé (`sudo dnsmasq-webui-apply`) qui valide et redémarre dnsmasq.
 
 ```
 build.sh              → génère le .deb (debuild) + scp vers le dépôt partagé
-index.html            → page de documentation (install en 3 étapes)
+site/                 → site de présentation (page, pages légales, racine web de dnsmasq-webui.mawena.cloud)
 packaging/
 ├── bin/dnsmasq-webui → CLI (install hooks + administration)
 ├── app/              → application PHP
@@ -127,7 +127,7 @@ Le paquet est alors dispo côté client via `apt update && apt install dnsmasq-w
 
 > Seul `build.sh` est spécifique à dnsmasq-webui ; l'infra du dépôt (reprepro,
 > clé GPG, vhost) est gérée côté serveur. La doc d'installation (3 étapes) est
-> dans [index.html](index.html).
+> dans [site/index.html](site/index.html).
 
 ## Cycle de vie du paquet
 
